@@ -113,6 +113,8 @@ label > input,label > select{color:var(--ink);font-size:15px}
 .s-trou{background:var(--gap);color:var(--on-gap);cursor:pointer}
 .s-cover{background:var(--cover);color:var(--on-cover)}
 .a-ast{background:var(--cover);color:var(--on-cover)}
+.seg.s-moi,.legend b.s-moi{box-shadow:inset 0 -7px 0 var(--accent)}
+.legend b.s-cover{background:var(--cover)}
 .bl-kpis{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .bl-kpis > div{display:flex;flex-direction:column;gap:2px}
 .bl-kpis .big{font-size:44px}
@@ -415,7 +417,7 @@ input,select,textarea{font-size:16px!important}
 /*LOGIC-START*/
 const PAT_DEFAULT = "MMAANNRRRMMAAARRRRMMNNNRRRJMAANNRRR";
 const U = 30, CPH = 60 / U, CPD = 1440 / U; // cases de 30 min
-const APP_VERSION = "19 nov. 2026 (n°30)";
+const APP_VERSION = "2 déc. 2026 (n°31)";
 const GARDE_PRESETS = {
   we: { label: "Week-end + nuits de semaine", modele: [ { j: 0, de: "19:00", aj: 3, a: "07:00" }, { j: 3, de: "19:00", aj: 4, a: "07:00" }, { j: 4, de: "19:00", aj: 5, a: "07:00" }, { j: 5, de: "19:00", aj: 6, a: "07:00" }, { j: 6, de: "19:00", aj: 7, a: "07:00" } ] },
   h24: { label: "7 jours, 24h/24", modele: [ { j: 0, de: "07:00", aj: 7, a: "07:00" } ] },
@@ -585,6 +587,7 @@ function compute(week, reg){
       c.busy = a.type === "dispo" ? null : { kind: "perso", label: a.note || "Indispo", ajId: a.id };
     }
   }
+  for(const x of (week.enPlus || [])) for(let h = hFloor(x.debut); h < hCeil(x.fin); h++){ const c = cells.get(h); if(c) c.moi = true; }
   for(const r of (week.remplacements || [])){
     for(let h = hFloor(r.debut); h < hCeil(r.fin); h++){
       const c = cells.get(h); if(!c) continue;
@@ -757,6 +760,11 @@ function genMessage(tab, dest, week, m, reg){
       let t = `${reg.chef ? `Salut ${prenom(reg.chef)},` : "Bonjour,"}\nVoici les remplacements pour ma garde ${wr} :\n`;
       t += rs.length ? rs.map(r => `• ${msgSlot(slotOf(r))} : ${r.nom}`).join("\n") : "Aucun remplacement confirmé pour l'instant.";
       if(att.length) t += `\n\nEn attente de confirmation :\n${att.map(a => `• ${msgSlot(a)} : ${a.nom} (à confirmer)`).join("\n")}`;
+      const enPlus = (week.enPlus || []).map(x => ({ s: hFloor(x.debut), e: hCeil(x.fin) })).sort((a, b) => a.s - b.s);
+      if(enPlus.length){
+        const avec = sl => [...new Set((week.remplacements || []).filter(r => { const q = slotOf(r); return q.s < sl.e && q.e > sl.s; }).map(r => r.nom))];
+        t += `\n\nEn plus, je reste d'astreinte :\n${enPlus.map(sl => { const a = avec(sl); return `• ${msgSlot(sl)}${a.length ? ` (avec ${a.join(" et ")})` : ""}`; }).join("\n")}`;
+      }
       if(libres.length) t += `\n\nIl me reste à couvrir :\n${bullets(libres)}`;
       if(!rest.length) t += "\n\nToute ma garde est couverte.";
       return { text: t + sg };
@@ -1075,8 +1083,8 @@ function boardView(m, reg){
       if(!c){ st = "hors"; lbl = ""; }
       let rid = null;
       if(!c){}
-      else if(c.cover){ st = "cover"; lbl = c.cover; rid = c.rid; }
-      else if(c.busy && c.prov){ st = "prov"; lbl = prenom(c.prov) + " ?"; }
+      else if(c.cover){ st = "cover"; lbl = c.cover + (c.moi ? " + moi" : ""); rid = c.rid; }
+      else if(c.busy && c.prov){ st = "prov"; lbl = prenom(c.prov) + " ?" + (c.moi ? " + moi" : ""); }
       else if(c.busy){ st = "trou"; lbl = c.busy.label; }
       else { st = "dispo"; lbl = "Moi"; }
       const last = segs[segs.length - 1];
@@ -1089,7 +1097,7 @@ function boardView(m, reg){
       const title = `${fmtSlot({ s: sg.h, e: sg.h + sg.n })}${sg.lbl ? " · " + sg.lbl : ""}`;
       if(sg.st !== "hors"){
         const etat = { prov: "en attente de validation", trou: "à couvrir", cover: "remplacé", dispo: "toi, dispo" }[sg.st] || "";
-        return `<button type="button" class="seg s-${sg.st}" style="width:${w}%" data-act="cm-open" data-b="moi" data-h="${sg.h}" title="${esc(title)}${etat ? " — " + etat : ""}" aria-label="${esc((etat ? etat + " : " : "") + title)}. Modifier">${txt}</button>`;
+        return `<button type="button" class="seg s-${sg.st}${/ \+ moi$/.test(sg.lbl) ? " s-moi" : ""}" style="width:${w}%" data-act="cm-open" data-b="moi" data-h="${sg.h}" title="${esc(title)}${etat ? " — " + etat : ""}" aria-label="${esc((etat ? etat + " : " : "") + title)}. Modifier">${txt}</button>`;
       }
       return `<span class="seg s-${sg.st}" style="width:${w}%" title="${esc(title)}">${txt}</span>`;
     }).join("");
@@ -1101,7 +1109,7 @@ function boardView(m, reg){
   const aideTap = `<p class="item-sub" style="margin:0">Touche un créneau pour le modifier.</p>`;
   return `<section class="sec"><h2>Tableau de garde</h2>
     <div class="panel board">${rows}
-      <div class="legend"><span><b style="background:var(--gap)"></b>À couvrir</span><span><b style="background:var(--cover)"></b>Remplacé</span><span><b class="s-prov"></b>En attente de validation</span><span><b style="background:var(--dispo)"></b>Moi, dispo</span><span><b class="s-hors" style="border:1px solid var(--line)"></b>Hors garde (journée selon les dispos de chacun)</span><span><u class="rfer">Jour souligné</u> = férié</span>${legendCycle}</div>
+      <div class="legend"><span><b style="background:var(--gap)"></b>À couvrir</span><span><b style="background:var(--cover)"></b>Remplacé</span><span><b class="s-cover s-moi"></b>Remplacé + moi aussi</span><span><b class="s-prov"></b>En attente de validation</span><span><b style="background:var(--dispo)"></b>Moi, dispo</span><span><b class="s-hors" style="border:1px solid var(--line)"></b>Hors garde (journée selon les dispos de chacun)</span><span><u class="rfer">Jour souligné</u> = férié</span>${legendCycle}</div>
       ${aideTap}
     </div></section>`;
 }
@@ -1856,15 +1864,17 @@ function cmOpen(board, d, h){
   const week = S.weeks.find(w => w.id === d); if(!week) return null;
   const m = compute(week, reg); if(!m) return null;
   const c = m.cells.get(h); if(!c) return null;
+  // si je suis aussi d'astreinte sur une partie, on sélectionne cette partie
+  const moiPart = sl => { if(!c.moi) return { s: sl.s, e: sl.e }; const run = runAt(m, h, x => !!x.moi); return { s: Math.max(sl.s, run.s), e: Math.min(sl.e, run.e) }; };
   if(c.cover){
     const r0 = (week.remplacements || []).find(x => x.id === c.rid); if(!r0) return null;
-    const sl = slotOf(r0);
-    return { ...base, kind: "cover", id: r0.id, nom: r0.nom, bs: sl.s, be: sl.e, s: sl.s, e: sl.e };
+    const sl = slotOf(r0), p = moiPart(sl);
+    return { ...base, kind: "cover", id: r0.id, nom: r0.nom, moi: !!c.moi, bs: sl.s, be: sl.e, s: p.s, e: p.e };
   }
   if(c.busy && c.prov){
     const r0 = (week.remplacements || []).find(x => x.provisoire && h >= slotOf(x).s && h < slotOf(x).e); if(!r0) return null;
-    const sl = slotOf(r0);
-    return { ...base, kind: "prov", id: r0.id, nom: r0.nom, bs: sl.s, be: sl.e, s: sl.s, e: sl.e };
+    const sl = slotOf(r0), p = moiPart(sl);
+    return { ...base, kind: "prov", id: r0.id, nom: r0.nom, moi: !!c.moi, bs: sl.s, be: sl.e, s: p.s, e: p.e };
   }
   if(c.busy){
     const run = runAt(m, h, x => !!x.busy && !x.cover && !x.prov);
@@ -1879,8 +1889,8 @@ function cmEtat(q){
   if(q.kind === "poste") return `Travail · ${q.busy.label}`;
   if(q.kind === "perso") return `Indispo · ${q.busy.label}`;
   if(q.kind === "trou") return `À couvrir · ${q.busy.label}`;
-  if(q.kind === "cover") return `Remplacé par ${q.nom}`;
-  if(q.kind === "prov") return `${q.nom} ? · en attente`;
+  if(q.kind === "cover") return `Remplacé par ${q.nom}${q.moi ? " + moi" : ""}`;
+  if(q.kind === "prov") return `${q.nom} ? · en attente${q.moi ? " + moi" : ""}`;
   if(q.kind === "ast") return `Astreinte · ${remplaceTxt({ remplace: q.rem })}`;
   return CM_ETATS[q.kind] || "";
 }
@@ -1926,6 +1936,10 @@ function cmSheet(reg){
       if(q.kind === "dispo") b.push(cmBtn("indispo", "Je ne suis pas dispo", "primary"), cmBtn("rempl", "Noter un remplaçant quand même"));
       if(q.kind === "prov") b.push(cmBtn("prov-ok", `Confirmer : ${esc(prenom(q.nom))} le fait`, "primary"), cmBtn("prov-rm", "Il ne peut plus"), cmBtn("change", "Changer de personne", "ghost"));
       if(q.kind === "cover") b.push(cmBtn("cover-rm", q.adj ? "Retirer ces heures (désistement)" : "Retirer ce remplacement (désistement)"), cmBtn("change", "Changer de personne", "ghost"));
+      if(q.kind === "cover" || q.kind === "prov"){
+        if(q.moi) b.push(cmBtn("moi-aussi", "Enregistrer ces heures (moi aussi d'astreinte)"), cmBtn("moi-rm", q.adj ? "Retirer « moi aussi » sur ces heures" : "Retirer « moi aussi »", "ghost danger"));
+        else b.push(cmBtn("moi-aussi", `Moi aussi d'astreinte (en plus de ${esc(prenom(q.nom))})`));
+      }
     }
     if(travail) b.push(cmBtn("conge", `Je ne travaille pas ce jour-là${jourLib ? ` (${esc(jourLib)})` : ""}`, q.kind === "poste" ? "primary" : ""), cmBtn("horaires", "Changer mes horaires ce jour-là", "ghost"));
     if(indispo && q.busy.ajId) b.push(cmBtn("aj-rm", "Retirer cette indispo", q.kind === "perso" ? "primary" : ""));
@@ -2057,6 +2071,15 @@ function cmAction(v, week, reg){
     const demandes = upsertDemande(week, q.nom, d => ({ ...(d || { id: uid("d"), nom: q.nom }), statut: encore ? ((d && d.statut) || "peut") : "non", maj: nowLocal() }));
     saveWeek(week.id, { remplacements: rempl, demandes });
     return fermer("Retiré : le créneau est de nouveau à couvrir");
+  }
+  if(v === "moi-aussi" || v === "moi-rm"){
+    if(!(q.e > q.s)){ toast("L'heure de fin doit être après le début"); return; }
+    const cur = (week.enPlus || []).map(x => ({ s: hFloor(x.debut), e: hCeil(x.fin) }));
+    // « Enregistrer ces heures » remplace ce qui était noté sur ce créneau ; « Moi aussi » ajoute
+    const base = v === "moi-aussi" && q.moi ? slotsMinus(cur, [{ s: q.bs, e: q.be }]) : cur;
+    const next = v === "moi-aussi" ? slotsUnion(base, [{ s: q.s, e: q.e }]) : slotsMinus(cur, [{ s: q.s, e: q.e }]);
+    saveWeek(week.id, { enPlus: next.map(x => ({ id: uid("p"), debut: isoFromHour(x.s), fin: isoFromHour(x.e) })) });
+    return fermer(v === "moi-aussi" ? `Noté : toi aussi d'astreinte ${fmtSlot({ s: q.s, e: q.e })}, avec ${prenom(q.nom)}` : "« Moi aussi » retiré");
   }
   if(v === "change"){ q.step = "qui-change"; q.nouveau = false; return render(); }
   if(v === "change-ok"){
@@ -2291,6 +2314,10 @@ function nowCard(week, reg){
     if(next == null) return "";
     pill = "Pas de garde"; cls = "p-non";
     main = `Ta prochaine plage de garde commence ${esc(quandDebut(next, h))} (${inTxt(next - h)}).`;
+  } else if(c.cover && c.moi){
+    const e = runEnd(x => x.cover === c.cover && x.moi);
+    pill = "Astreinte à deux"; cls = "p-oui";
+    main = `Tu es d'astreinte avec <b>${esc(c.cover)}</b> jusqu'à ${esc(quand(e, h))}${ensuite(e)}.`;
   } else if(c.cover){
     const e = runEnd(x => x.cover === c.cover);
     pill = "Remplacé"; cls = "p-oui";
