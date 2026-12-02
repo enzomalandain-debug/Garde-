@@ -417,7 +417,7 @@ input,select,textarea{font-size:16px!important}
 /*LOGIC-START*/
 const PAT_DEFAULT = "MMAANNRRRMMAAARRRRMMNNNRRRJMAANNRRR";
 const U = 30, CPH = 60 / U, CPD = 1440 / U; // cases de 30 min
-const APP_VERSION = "2 déc. 2026 (n°31)";
+const APP_VERSION = "2 déc. 2026 (n°32)";
 const GARDE_PRESETS = {
   we: { label: "Week-end + nuits de semaine", modele: [ { j: 0, de: "19:00", aj: 3, a: "07:00" }, { j: 3, de: "19:00", aj: 4, a: "07:00" }, { j: 4, de: "19:00", aj: 5, a: "07:00" }, { j: 5, de: "19:00", aj: 6, a: "07:00" }, { j: 6, de: "19:00", aj: 7, a: "07:00" } ] },
   h24: { label: "7 jours, 24h/24", modele: [ { j: 0, de: "07:00", aj: 7, a: "07:00" } ] },
@@ -512,10 +512,15 @@ function periodsFor(day, reg){
   if(per.length && g.ferie && RX_PLAGE.test(g.ferie)){
     const s0 = Math.min(...per.map(p => parseLocal(p.debut))), e0 = Math.max(...per.map(p => parseLocal(p.fin)));
     const [fs, fe] = g.ferie.split("-").map(x => x.padStart(5, "0"));
+    // Férié le jour de relève (avant le début ou après la fin de la semaine) : une seule des deux équipes l'assure
+    const releve = g.ferieReleve || CENTRE.ferieReleve;
     for(let d = Math.floor(s0 / 1440); d <= Math.floor(e0 / 1440); d++){
       const nom = ferie(d); if(!nom) continue;
-      const debut = `${dayStr(d)}T${fs}`, fin = `${dayStr(d)}T${fe}`;
-      if(parseLocal(debut) >= s0 && parseLocal(fin) <= e0) per.push({ debut, fin, ferie: nom });
+      const debut = `${dayStr(d)}T${fs}`, fin = `${dayStr(d)}T${fe}`, a = parseLocal(debut), b = parseLocal(fin);
+      const dedans = a >= s0 && b <= e0;
+      const entrante = releve === "entrante" && d === Math.floor(s0 / 1440) && a < s0;
+      const sortante = releve === "sortante" && d === Math.floor(e0 / 1440) && b > e0;
+      if(dedans || entrante || sortante) per.push({ debut, fin, ferie: nom });
     }
   }
   return per.sort((a, b) => parseLocal(a.debut) - parseLocal(b.debut));
@@ -1402,7 +1407,8 @@ function settingsView(week, reg){
       </div>
       ${(() => { const on = RX_PLAGE.test(reg.garde.ferie || ""), [fs, fe] = on ? reg.garde.ferie.split("-") : ["07:00", "19:00"];
         return `<label class="chk" for="gf-on"><input type="checkbox" id="gf-on"${on ? " checked" : ""}> Je suis aussi de garde la journée des jours fériés</label>
-        ${on ? `<div class="hr-row"><span class="hr-l">Fériés</span><select id="gf-s" aria-label="Fériés : de">${hourSelOpts(fs)}</select><span class="gm-l">→</span><select id="gf-e" aria-label="Fériés : à">${hourSelOpts(fe)}</select></div>` : ""}`; })()}
+        ${on ? `<div class="hr-row"><span class="hr-l">Fériés</span><select id="gf-s" aria-label="Fériés : de">${hourSelOpts(fs)}</select><span class="gm-l">→</span><select id="gf-e" aria-label="Fériés : à">${hourSelOpts(fe)}</select></div>
+        <label for="gf-rel">Férié le vendredi de relève, la journée est assurée par<select id="gf-rel">${[["entrante", "l'équipe qui commence sa semaine (dès le matin)"], ["sortante", "l'équipe qui termine sa semaine (jusqu'au soir)"]].map(([v, l]) => `<option value="${v}"${(reg.garde.ferieReleve || CENTRE.ferieReleve) === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}`; })()}
       <span class="item-sub">Les changements de plages s'appliquent à ta garde en cours et aux suivantes.</span>
     </div></details>
     <details class="set acc" data-acc="Mon cycle de travail"${accOpen("Mon cycle de travail")}><summary>Mon cycle de travail</summary><div class="acc-body">
@@ -1463,6 +1469,19 @@ function margesOf(cyc){
 }
 // Anciennes versions : une marge s'ajoutait avant et après chaque poste. On l'intègre dans les heures
 // (ex. 13h → 21h avec 30 min devient 12h30 → 21h30) : le planning reste identique.
+function migrerFeriesReleve(){
+  if(S.readOnly || S._ferMig || !S.reg || !S.weeksLoaded) return;
+  S._ferMig = true;
+  const reg = currentReg(), now = parseLocal(nowLocal());
+  for(const w of S.weeks){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(w.id) || parseLocal(w.fin) < now) continue;
+    const old = periodesOf(w), manque = periodsFor(w.id, reg).filter(p => p.ferie && !old.some(x => x.debut === p.debut && x.fin === p.fin));
+    if(!manque.length) continue;
+    const per = [...old, ...manque].sort((a, b) => parseLocal(a.debut) - parseLocal(b.debut));
+    const fin = per.reduce((m, p) => parseLocal(p.fin) > parseLocal(m) ? p.fin : m, per[0].fin);
+    saveWeek(w.id, { periodes: per, debut: per[0].debut, fin });
+  }
+}
 function migrerMarges(){
   if(S.readOnly || !S.reg || !S.reg.cycle) return;
   const reg = currentReg(), mg = margesOf(reg.cycle);
@@ -1516,8 +1535,8 @@ function saveModele(mo){
 }
 function nextFriday(){ const t = dayNum(nowLocal()); return dayStr(t + ((5 - new Date(t * 86400000).getUTCDay() + 7) % 7)); }
 // Équipes du centre : chacune prend la garde une semaine sur quatre, le vendredi à 19h (A → B → C → D).
-const CENTRE = { nom: "CIS Montivilliers", semaines: 4, ferie: "07:00-19:00", equipes: { A: "2026-11-06", B: "2026-11-13", C: "2026-11-20", D: "2026-11-27" } };
-function gardeEquipe(eq){ return { ...clone(DEFAULT_REG.garde), ancre: CENTRE.equipes[eq], semaines: CENTRE.semaines, modele: clone(GARDE_PRESETS.we.modele), ferie: CENTRE.ferie }; }
+const CENTRE = { nom: "CIS Montivilliers", semaines: 4, ferie: "07:00-19:00", ferieReleve: "entrante", equipes: { A: "2026-11-06", B: "2026-11-13", C: "2026-11-20", D: "2026-11-27" } };
+function gardeEquipe(eq){ return { ...clone(DEFAULT_REG.garde), ancre: CENTRE.equipes[eq], semaines: CENTRE.semaines, modele: clone(GARDE_PRESETS.we.modele), ferie: CENTRE.ferie, ferieReleve: (((S.reg || {}).garde) || {}).ferieReleve || CENTRE.ferieReleve }; }
 function equipeOf(reg){
   if(reg.equipe === "") return "";
   if(reg.equipe && CENTRE.equipes[reg.equipe]) return reg.equipe;
@@ -2572,6 +2591,7 @@ function render(){
   }
   if(!S.weeksLoaded){ app.innerHTML = `<div class="loading">Chargement du planning…</div>${S.notice ? `<div class="notice">${esc(S.notice)}</div>` : ""}`; return; }
   migrerMarges();
+  migrerFeriesReleve();
   const reg = currentReg(), week = activeWeek();
   let html = (S.notice ? `<div class="notice">${esc(S.notice)}</div>` : "");
   if(S.ui.newWeek) html += newWeekView();
@@ -3367,6 +3387,10 @@ $("#app").addEventListener("change", e => {
     if(!sv || !ev) return;
     const c = clone(currentReg().cycle); c.horaires = { ...c.horaires, [k]: `${sv}-${ev}` };
     saveReg({ cycle: c }); render(); return;
+  }
+  if(t.id === "gf-rel"){
+    saveReg({ garde: { ...clone(currentReg().garde), ferieReleve: t.value } }); recalcWeeks(currentReg()); render();
+    toast(t.value === "entrante" ? "Férié de relève : l'équipe qui commence" : "Férié de relève : l'équipe qui termine"); return;
   }
   if(t.id === "gf-on" || t.id === "gf-s" || t.id === "gf-e"){
     const on = t.id === "gf-on" ? t.checked : true;
