@@ -155,6 +155,7 @@ details.sec-acc > .panel{margin-top:6px}
 .sh-col .btn{width:100%;padding:12px 14px;font-size:15.5px;white-space:normal;line-height:1.25;text-align:center}
 .sh-adj{font-weight:600}
 .sh-cur{margin:-4px 0 0;font-weight:600;color:var(--cover)}
+.dec-list p{margin:0 0 4px;font-size:14.5px}
 .view-bilan .weekbar{display:none}
 .bl-chart{display:flex;flex-direction:column;gap:16px}
 .bl-eq{display:flex;flex-direction:column;gap:6px}
@@ -417,7 +418,7 @@ input,select,textarea{font-size:16px!important}
 /*LOGIC-START*/
 const PAT_DEFAULT = "MMAANNRRRMMAAARRRRMMNNNRRRJMAANNRRR";
 const U = 30, CPH = 60 / U, CPD = 1440 / U; // cases de 30 min
-const APP_VERSION = "2 déc. 2026 (n°32)";
+const APP_VERSION = "14 déc. 2026 (n°33)";
 const GARDE_PRESETS = {
   we: { label: "Week-end + nuits de semaine", modele: [ { j: 0, de: "19:00", aj: 3, a: "07:00" }, { j: 3, de: "19:00", aj: 4, a: "07:00" }, { j: 4, de: "19:00", aj: 5, a: "07:00" }, { j: 5, de: "19:00", aj: 6, a: "07:00" }, { j: 6, de: "19:00", aj: 7, a: "07:00" } ] },
   h24: { label: "7 jours, 24h/24", modele: [ { j: 0, de: "07:00", aj: 7, a: "07:00" } ] },
@@ -1695,9 +1696,11 @@ function etatAutre(o, reg){
     }
     else if(skip.includes(r.sig)) for(let h = r.s; h < r.e; h++) pas.add(h);
   }
+  const rend = new Map();
+  for(const r of rendusDe(reg, o.eq, o.m.g0, o.m.g1)){ const sl = slotOf(r); for(let h = sl.s; h < sl.e; h++) if(o.m.cells.has(h)){ rend.set(h, r); mis.add(h); } }
   const ast = new Map();
   for(const a of astreintesOf(reg, o.d)){ const sl = slotOf(a); for(let h = sl.s; h < sl.e; h++) ast.set(h, a); }
-  return { mis, pas, misR, ast, aSaisir };
+  return { mis, pas, misR, ast, aSaisir, rend };
 }
 function gardeAutreStatut(reg, x){
   const rs = dispoRanges(x.m); if(!rs.length) return "pas dispo";
@@ -1716,6 +1719,7 @@ function autreBoard(o, reg, st){
       let k, lbl;
       if(!c){ k = "hors"; lbl = ""; }
       else if(st.ast.has(h)){ k = "ast"; lbl = "Astreinte"; }
+      else if(st.rend.has(h)){ k = "mis"; lbl = "Remplace " + prenom(st.rend.get(h).nom); }
       else if(c.busy){ k = "busy"; lbl = c.busy.label; }
       else if(st.mis.has(h)){ k = "mis"; lbl = "Mis dispo"; }
       else if(st.aSaisir.has(h)){ k = "libre"; lbl = "À saisir"; }
@@ -1831,6 +1835,105 @@ function astSheet(reg, list){
       ${body}
     </div>`;
 }
+/* ---------- Remplacements dans les autres équipes (Entraide ↔ Équipes) ---------- */
+// Équipe de garde à une heure donnée (sinon l'équipe dont c'est la semaine)
+function equipeA(h){
+  const day = Math.floor(h / CPD);
+  for(const eq of Object.keys(CENTRE.equipes)){
+    const d = gardeDebutEquipe(eq, day);
+    if(periodsFor(d, { garde: gardeEquipe(eq) }).some(p => hFloor(p.debut) <= h && h < hCeil(p.fin))) return eq;
+  }
+  for(const eq of Object.keys(CENTRE.equipes)){ const d = gardeDebutEquipe(eq, day); if(day - dayNum(d) < 7) return eq; }
+  return "";
+}
+function rendEq(r){ return r.eq || equipeA(slotOf(r).s); }
+// Remplacements « en dispo » qui tombent sur une garde d'une autre équipe
+function rendusDe(reg, eq, g0, g1){
+  return (reg.rendus || []).filter(r => r.mode !== "astreinte" && rendEq(r) === eq && (() => { const sl = slotOf(r); return sl.s < g1 && sl.e > g0; })());
+}
+// Ajoute (ou retire) des heures mises dispo sur toutes les plages touchées
+function misPatchSel(reg, d, rs, sel, retirer){
+  let acc = reg, patch = {};
+  for(const r of rs){
+    if(!(r.s < sel.e && r.e > sel.s)) continue;
+    const cur = curMis(acc, d, r), part = { s: Math.max(r.s, sel.s), e: Math.min(r.e, sel.e) };
+    const p = misPatch(acc, d, r, retirer ? slotsMinus(cur, [part]) : slotsUnion(cur, [part]));
+    patch = { ...patch, ...p }; acc = { ...acc, ...p };
+  }
+  return patch;
+}
+// Postes de travail qui tombent sur ces heures (pour proposer de décaler le travail)
+function travailSur(reg, s, e){
+  const wk = { id: "tmp", periodes: [{ debut: isoFromHour(s - 2 * CPD), fin: isoFromHour(e + 2 * CPD) }], remplacements: [], ajustements: [] };
+  const m = compute(wk, reg); if(!m) return [];
+  const out = new Map();
+  for(let h = s; h < e; h++){
+    const c = m.cells.get(h);
+    if(c && c.busy && c.busy.kind === "poste" && c.busy.day != null && !out.has(c.busy.day)){
+      const run = runAt(m, h, x => !!x.busy && x.busy.kind === "poste" && x.busy.day === c.busy.day);
+      out.set(c.busy.day, { day: c.busy.day, ps: run.s, pe: run.e, label: c.busy.label });
+    }
+  }
+  return [...out.values()];
+}
+function cellHM(h){ const m = (((h % CPD) + CPD) % CPD) * U; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
+// Le travail de ces jours-là ne garde que ce qui reste en dehors de [s, e) ; le cycle ne change pas
+function decalerTravail(reg, postes, s, e){
+  const ex = clone(reg.exceptions || {}), ind = clone(reg.indispos || {});
+  for(const p of postes){
+    const k = dayStr(p.day), reste = slotsMinus([{ s: p.ps, e: p.pe }], [{ s, e }]);
+    const surLeJour = reste.length && Math.floor(reste[0].s / CPD) === p.day;
+    if(surLeJour) ex[k] = { code: "X", de: cellHM(reste[0].s), a: cellHM(reste[0].e), note: p.label };
+    else ex[k] = { code: "R", note: "Remplacement" };
+    for(const q of reste.slice(surLeJour ? 1 : 0)){
+      const kk = dayStr(Math.floor(q.s / CPD));
+      (ind[kk] = ind[kk] || []).push({ id: uid("i"), de: cellHM(q.s), a: cellHM(q.e), note: `${p.label} (travail)` });
+    }
+  }
+  return { exceptions: ex, indispos: ind };
+}
+function decalTxt(p, s, e){
+  const reste = slotsMinus([{ s: p.ps, e: p.pe }], [{ s, e }]);
+  return `<b>${esc(p.label)}</b> prévue : ${esc(fmtSlot({ s: p.ps, e: p.pe }))}<br>devient : ${reste.length ? esc(reste.map(x => fmtSlot(x)).join(" + ")) : "tu ne travailles pas"}`;
+}
+function decalSheet(){
+  const q = S.ui.dec; if(!q) return "";
+  return `<div class="sheet-bg" data-act="dec-annuler"></div>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dec-t">
+      <div class="sh-head"><b id="dec-t">Tu travailles sur ces heures</b><button type="button" class="chip x" data-act="dec-annuler" aria-label="Fermer">×</button></div>
+      <p class="sh-sub tnum">${esc(fmtSlot({ s: q.s, e: q.e }))}</p>
+      <p class="sh-q" style="font-size:18px">Changer ton planning de travail pour ce jour-là ?</p>
+      <div class="dec-list">${q.postes.map(p => `<p class="tnum">${decalTxt(p, q.s, q.e)}</p>`).join("")}</div>
+      <div class="sh-col">
+        <button type="button" class="btn primary" data-act="dec-oui">Oui, changer mon planning ce jour-là</button>
+        <button type="button" class="btn" data-act="dec-non">Non, garder mon planning</button>
+        <button type="button" class="btn ghost" data-act="dec-annuler">Annuler</button>
+      </div>
+      <span class="item-sub">Seulement ces jours-là : ton cycle ne change pas. Tu retrouves le changement dans Planning.</span>
+    </div>`;
+}
+// Enregistre un remplacement (formulaire Entraide ou menu d'un créneau)
+function saveRendu(reg, f){
+  const sl = { s: hFloor(f.debut), e: hCeil(f.fin) }, mine = equipeOf(reg);
+  const eq = f.eq || equipeA(sl.s);
+  const patch = {};
+  if(f.mode === "astreinte" && eq && eq !== mine){
+    const d = gardeDebutEquipe(eq, Math.floor(sl.s / CPD)), all = clone(reg.astreintes || {});
+    (all[d] = all[d] || []).push({ id: uid("a"), eq, sig: "", debut: f.debut, fin: f.fin, note: f.note || "", remplace: f.nom });
+    patch.astreintes = all;
+  } else {
+    patch.rendus = [...clone(reg.rendus || []), { id: uid("x"), nom: f.nom, debut: f.debut, fin: f.fin, note: f.note || "", eq, mode: "dispo" }];
+  }
+  // les heures comptent comme mises dispo sur la garde de cette équipe
+  if(eq && eq !== mine){
+    const o = (autresGardesDispo({ ...reg, ...patch }, AUTRES_N) || []).find(x => x.eq === eq && x.m.g0 < sl.e && x.m.g1 > sl.s);
+    if(o) Object.assign(patch, misPatchSel({ ...reg, ...patch }, o.d, dispoRanges(o.m), sl));
+  }
+  saveReg(patch);
+  ensureContact(f.nom);
+  return eq;
+}
+
 /* ---------- Menu d'un créneau (tableaux Ma garde et Équipes) ---------- */
 function cellsToRuns(set){ const a = [...set].sort((x, y) => x - y), out = []; for(const h of a){ const l = out[out.length - 1]; if(l && l.e === h) l.e++; else out.push({ s: h, e: h + 1 }); } return out; }
 function slotsUnion(a, b){ const st = new Set(); for(const x of [...a, ...b]) for(let h = x.s; h < x.e; h++) st.add(h); return cellsToRuns(st); }
@@ -1869,8 +1972,10 @@ function cmOpen(board, d, h){
     const a = st.ast.get(h);
     if(a){
       const sl = slotOf(a), rr = r || rs.find(x => astDansPlage(a, x)) || null;
-      return { ...base, eq: o.eq, kind: "ast", id: a.id, rem: a.remplace, r: rr, bs: rr ? Math.min(rr.s, sl.s) : sl.s, be: rr ? Math.max(rr.e, sl.e) : sl.e, s: sl.s, e: sl.e };
+      return { ...base, eq: o.eq, kind: "ast", id: a.id, rem: a.remplace, r: rr, bs: m.g0, be: m.g1, s: sl.s, e: sl.e };
     }
+    const rd = st.rend.get(h);
+    if(rd){ const sl = slotOf(rd); return { ...base, eq: o.eq, kind: "rend", id: rd.id, nom: rd.nom, r, bs: m.g0, be: m.g1, s: sl.s, e: sl.e }; }
     if(c.busy){
       const run = runAt(m, h, x => sameBusy(x.busy, c.busy));
       return { ...base, eq: o.eq, kind: c.busy.kind === "poste" ? "poste" : "perso", busy: c.busy, bs: run.s, be: run.e, s: run.s, e: run.e };
@@ -1878,7 +1983,8 @@ function cmOpen(board, d, h){
     if(!r) return null;
     const kind = st.mis.has(h) ? "mis" : st.aSaisir.has(h) ? "asaisir" : st.pas.has(h) ? "pas" : "libre";
     const ps = (kind === "mis" || kind === "asaisir") ? curMis(reg, d, r).concat((((((reg.persoAutres || {})[d]) || {})[r.sig]) || [])).find(x => h >= x.s && h < x.e) : null;
-    return { ...base, eq: o.eq, kind, r, bs: r.s, be: r.e, s: ps ? ps.s : r.s, e: ps ? ps.e : r.e };
+    // « Ajuster les heures » : n'importe quelles heures de la garde, même sur ton travail
+    return { ...base, eq: o.eq, kind, r, bs: m.g0, be: m.g1, s: ps ? ps.s : r.s, e: ps ? ps.e : r.e };
   }
   const week = S.weeks.find(w => w.id === d); if(!week) return null;
   const m = compute(week, reg); if(!m) return null;
@@ -1911,6 +2017,7 @@ function cmEtat(q){
   if(q.kind === "cover") return `Remplacé par ${q.nom}${q.moi ? " + moi" : ""}`;
   if(q.kind === "prov") return `${q.nom} ? · en attente${q.moi ? " + moi" : ""}`;
   if(q.kind === "ast") return `Astreinte · ${remplaceTxt({ remplace: q.rem })}`;
+  if(q.kind === "rend") return `Mis dispo · remplace ${q.nom}`;
   return CM_ETATS[q.kind] || "";
 }
 function cmBtn(v, label, cls){ return `<button type="button" class="btn ${cls || ""}" data-act="cm-act" data-v="${v}">${label}</button>`; }
@@ -1927,7 +2034,10 @@ function cmSheet(reg){
   const sub = `${rangeTxt({ s: q.s, e: q.e })} · ${fmtDur(q.e - q.s)}`;
   const jourLib = q.busy && q.busy.day != null ? fmtDay(q.busy.day * CPD, true) : "";
   let body = "";
-  if(q.step === "qui-ast"){
+  if(q.step === "qui-rd"){
+    body = `<p class="sh-q">Qui remplaces-tu ?</p>${cmNoms(q, reg, "cm-qui", "cm-nom")}
+      <div class="sh-btns"><button type="button" class="btn primary" data-act="cm-act" data-v="rd-valider">Valider</button><button type="button" class="btn ghost" data-act="cm-retour">Retour</button></div>`;
+  } else if(q.step === "qui-ast"){
     body = `<p class="sh-q">Qui remplaces-tu ?</p>${cmNoms(q, reg, "cm-qui", "cm-nom")}
       <div class="sh-btns"><button type="button" class="btn primary" data-act="cm-act" data-v="ast-valider">Valider</button><button type="button" class="btn ghost" data-act="cm-retour">Retour</button></div>`;
   } else if(q.step === "qui-rempl" || q.step === "qui-change"){
@@ -1939,14 +2049,23 @@ function cmSheet(reg){
       <div class="sh-btns"><button type="button" class="btn primary" data-act="cm-act" data-v="indispo-ok">Valider</button><button type="button" class="btn ghost" data-act="cm-retour">Retour</button></div>`;
   } else {
     const heures = !["poste", "perso"].includes(q.kind);
+    const om = q.b === "autre" ? ((autresGardesDispo(reg, AUTRES_N) || []).find(x => x.d === q.d) || {}).m : null;
+    const opts = (from, to, sel) => {
+      if(!om) return hourOptions(from, to, sel);
+      let o = "";
+      for(let h = from; h <= to; h++){ const c = om.cells.get(h), trav = c && c.busy && c.busy.kind === "poste";
+        o += `<option value="${h}"${h === sel ? " selected" : ""}>${esc(`${JOURS[hourDate(h).getUTCDay()]} ${fmtH(h)}${trav ? " · travail" : ""}`)}</option>`; }
+      return o;
+    };
     const adj = heures ? `<label class="chk sh-adj" for="cm-adj"><input type="checkbox" id="cm-adj"${q.adj ? " checked" : ""}> Ajuster les heures</label>
-      ${q.adj ? `<div class="hours"><label for="cm-s">De<select id="cm-s">${hourOptions(q.bs, q.be - 1, q.s)}</select></label><label for="cm-e">À<select id="cm-e">${hourOptions(q.bs + 1, q.be, q.e)}</select></label></div>` : ""}` : "";
+      ${q.adj ? `<div class="hours"><label for="cm-s">De<select id="cm-s">${opts(q.bs, q.be - 1, q.s)}</select></label><label for="cm-e">À<select id="cm-e">${opts(q.bs + 1, q.be, q.e)}</select></label></div>` : ""}` : "";
     const b = [];
     const travail = q.busy && q.busy.kind === "poste", indispo = q.busy && q.busy.kind === "perso";
     if(q.b === "autre"){
-      if(["libre", "asaisir", "pas"].includes(q.kind)) b.push(cmBtn("mis", "Mis dispo (saisi dans NexSIS)", "primary"));
+      if(["libre", "asaisir", "pas"].includes(q.kind)) b.push(cmBtn("mis", "Mis dispo (saisi dans NexSIS)", "primary"), cmBtn("rd-oui", "Mis dispo · je remplace quelqu'un"));
       if(["libre", "asaisir", "pas", "mis"].includes(q.kind)) b.push(cmBtn("ast-non", "Mis d'astreinte · sans remplacer personne", q.kind === "mis" ? "primary" : ""), cmBtn("ast-oui", "Mis d'astreinte · je remplace quelqu'un"));
-      if(q.kind === "mis") b.push(cmBtn("retirer", "Retirer ces heures de mes dispos"));
+      if(q.kind === "mis") b.push(cmBtn("rd-oui", "Je remplace quelqu'un (en dispo)"), cmBtn("retirer", "Retirer ces heures de mes dispos"));
+      if(q.kind === "rend") b.push(cmBtn("rend-ast", `Mis d'astreinte · je remplace ${esc(prenom(q.nom))}`, "primary"), cmBtn("rend-rm", "Retirer ce remplacement", "ghost danger"));
       if(["libre", "asaisir", "mis"].includes(q.kind) && !q.adj) b.push(cmBtn("pas", "Pas mis (tout le créneau)", "ghost"));
       if(q.kind === "pas") b.push(cmBtn("unpas", "Annuler « Pas mis »", "ghost"));
       if(q.kind === "ast") b.push(cmBtn("ast-non", "Astreinte · sans remplacer personne", q.rem === "" ? "primary" : ""), cmBtn("ast-oui", "Astreinte · je remplace quelqu'un", q.rem ? "primary" : ""), cmBtn("ast-rm", "Retirer l'astreinte", "ghost danger"));
@@ -1988,7 +2107,13 @@ function cmAstSave(remplace){
   keep.push({ id: uid("a"), eq: q.eq, sig: q.r ? q.r.sig : "", debut: isoFromHour(s0), fin: isoFromHour(e0), note: "", remplace });
   all[q.d] = keep;
   const patch = { astreintes: all };
-  if(q.r) Object.assign(patch, misPatch(reg, q.d, q.r, slotsUnion(curMis(reg, q.d, q.r), [{ s: s0, e: e0 }])));
+  const og = (autresGardesDispo(reg, AUTRES_N) || []).find(x => x.d === q.d);
+  if(og) Object.assign(patch, misPatchSel(reg, q.d, dispoRanges(og.m), { s: s0, e: e0 }));
+  if(remplace) patch.rendus = (reg.rendus || []).flatMap(r => {
+    if(!same(r.nom, remplace)) return [r];
+    const sl = slotOf(r); if(!(sl.s < e0 && sl.e > s0)) return [r];
+    return slotsMinus([sl], [{ s: s0, e: e0 }]).map(x => ({ ...r, id: uid("x"), debut: isoFromHour(x.s), fin: isoFromHour(x.e) }));
+  });
   saveReg(patch);
   S.ui.cm = null; render();
   toast(remplace ? `Astreinte notée : tu remplaces ${prenom(remplace)}` : `Astreinte notée : ${rangeTxt({ s: s0, e: e0 })}`);
@@ -2044,8 +2169,24 @@ function cmAction(v, week, reg){
   if(v === "aj-rm"){ saveWeek(week.id, { ajustements: (week.ajustements || []).filter(a => a.id !== q.busy.ajId) }); return fermer("Indispo retirée"); }
   // --- autres équipes
   if(q.b === "autre"){
-    if(v === "mis"){ saveReg(misPatch(reg, q.d, q.r, slotsUnion(curMis(reg, q.d, q.r), [sel]))); return fermer(`Mis dispo : ${rangeTxt(sel)}`); }
-    if(v === "retirer"){ saveReg(misPatch(reg, q.d, q.r, slotsMinus(curMis(reg, q.d, q.r), [sel]))); return fermer("Retiré de tes dispos"); }
+    const og = (autresGardesDispo(reg, AUTRES_N) || []).find(x => x.d === q.d), rsG = og ? dispoRanges(og.m) : [];
+    // heures sur ton travail : proposer de changer le planning de ce jour-là
+    if(["mis", "rd-valider", "ast-non", "ast-valider", "rend-ast"].includes(v) && !q.decOk){
+      if(v.endsWith("-valider")){ const nom = cmNomChoisi(); if(!nom) return; q.nomPend = nom; }
+      const postes = travailSur(reg, q.s, q.e);
+      if(postes.length){ S.ui.dec = { src: "cm", postes, s: q.s, e: q.e, v }; return render(); }
+    }
+    q.decOk = false;
+    if(v === "mis"){ saveReg(misPatchSel(reg, q.d, rsG, sel)); return fermer(`Mis dispo : ${rangeTxt(sel)}`); }
+    if(v === "retirer"){ saveReg(misPatchSel(reg, q.d, rsG, sel, true)); return fermer("Retiré de tes dispos"); }
+    if(v === "rd-oui"){ q.step = "qui-rd"; q.nouveau = false; return render(); }
+    if(v === "rd-valider"){
+      const nom = q.nomPend || cmNomChoisi(); if(!nom) return; q.nomPend = null;
+      saveRendu(reg, { nom, debut: isoFromHour(q.s), fin: isoFromHour(q.e), eq: q.eq, mode: "dispo" });
+      return fermer(`Noté : tu remplaces ${prenom(nom)} ${fmtSlot(sel)} (en dispo)`);
+    }
+    if(v === "rend-ast") return cmAstSave(q.nom);
+    if(v === "rend-rm"){ saveReg({ rendus: (reg.rendus || []).filter(r => r.id !== q.id) }); return fermer("Remplacement retiré"); }
     if(v === "pas"){
       const nm = clone(reg.nonMisAutres || {}); nm[q.d] = [...new Set([...(nm[q.d] || []), q.r.sig])];
       const p = misPatch(reg, q.d, q.r, []); p.nonMisAutres = nm;
@@ -2055,7 +2196,7 @@ function cmAction(v, week, reg){
     if(v === "unpas"){ const nm = clone(reg.nonMisAutres || {}); if(nm[q.d]) nm[q.d] = nm[q.d].filter(k => k !== q.r.sig); saveReg({ nonMisAutres: nm }); return fermer("Créneau de nouveau libre"); }
     if(v === "ast-non") return cmAstSave("");
     if(v === "ast-oui"){ q.step = "qui-ast"; q.nouveau = false; return render(); }
-    if(v === "ast-valider"){ const nom = cmNomChoisi(); if(nom) cmAstSave(nom); return; }
+    if(v === "ast-valider"){ const nom = q.nomPend || cmNomChoisi(); q.nomPend = null; if(nom) cmAstSave(nom); return; }
     if(v === "ast-rm"){ const all = clone(reg.astreintes || {}); all[q.d] = (all[q.d] || []).filter(a => a.id !== q.id); if(!all[q.d].length) delete all[q.d]; saveReg({ astreintes: all }); return fermer("Astreinte retirée"); }
     return;
   }
@@ -2217,10 +2358,17 @@ function bilanGardes(reg){
     const sl = slotOf(r), d = gardeDebutEquipe(r.eq, Math.floor(sl.s / CPD)), x = rf.get(d) || { eq: r.eq, h: 0 };
     x.h += (sl.e - sl.s) / CPH; rf.set(d, x);
   }
-  const days = new Set([...Object.keys(sa), ...Object.keys(pa), ...Object.keys(as), ...Object.keys(man), ...rf.keys()]);
+  const rdm = new Map();
+  for(const r of (reg.rendus || [])){
+    if(r.mode === "astreinte") continue;
+    const eq = rendEq(r); if(!eq || eq === mine || !CENTRE.equipes[eq]) continue;
+    const sl = slotOf(r), d = gardeDebutEquipe(eq, Math.floor(sl.s / CPD)), x = rdm.get(d) || { eq, slots: [] };
+    x.slots.push(sl); rdm.set(d, x);
+  }
+  const days = new Set([...Object.keys(sa), ...Object.keys(pa), ...Object.keys(as), ...Object.keys(man), ...rf.keys(), ...rdm.keys()]);
   const now = parseLocal(nowLocal()), out = [];
   for(const d of days){
-    const eq = (man[d] && man[d].eq) || equipeDeGarde(d) || ((as[d] || [])[0] || {}).eq || (rf.get(d) || {}).eq;
+    const eq = (man[d] && man[d].eq) || equipeDeGarde(d) || ((as[d] || [])[0] || {}).eq || (rf.get(d) || {}).eq || (rdm.get(d) || {}).eq;
     if(!eq || eq === mine) continue;
     let misH, astH;
     if(man[d]){ misH = Number(man[d].misH) || 0; astH = Number(man[d].astH) || 0; }
@@ -2229,6 +2377,7 @@ function bilanGardes(reg){
       for(const sig of (sa[d] || [])){ const r = rangeBounds(sig); for(let h = r.s; h < r.e; h++) mis.add(h); }
       for(const [sig, slots] of Object.entries(pa[d] || {})) if(persoNote(pn[d], sig, slots) === "ok") for(const x of slots) for(let h = x.s; h < x.e; h++) mis.add(h);
       for(const a of (as[d] || [])){ const sl = slotOf(a); for(let h = sl.s; h < sl.e; h++) ast.add(h); }
+      for(const sl of ((rdm.get(d) || {}).slots || [])) for(let h = sl.s; h < sl.e; h++) mis.add(h);
       misH = mis.size / CPH; astH = ast.size / CPH;
     }
     const renfH = rf.has(d) ? rf.get(d).h : 0;
@@ -2409,7 +2558,10 @@ function gardesAutres(reg){
 }
 function entraideView(reg){
   const ro = S.readOnly ? " disabled" : "";
-  const years = bilanYears(reg), year = years.includes(S.ui.year) ? S.ui.year : years[0];
+  const anCourant = Number(String(nowLocal()).slice(0, 4)), years = bilanYears(reg);
+  if(!years.includes(anCourant)) years.push(anCourant);
+  years.sort((a, b) => b - a);
+  const year = years.includes(S.ui.year) ? S.ui.year : anCourant;
   const data = bilanData(reg, year);
   const totPour = data.reduce((a, x) => a + x.pour, 0), totPar = data.reduce((a, x) => a + x.par, 0);
   const rfs = renfortsTous(reg).filter(r => yearOf(slotOf(r)) === year).sort((a, b) => parseLocal(b.debut) - parseLocal(a.debut));
@@ -2428,13 +2580,17 @@ function entraideView(reg){
 
   const rendus = (reg.rendus || []).filter(r => yearOf(slotOf(r)) === year).sort((a, b) => parseLocal(b.debut) - parseLocal(a.debut));
   const viaAst = astreintesListe(reg).filter(a => a.remplace && yearOf(slotOf(a)) === year).map(a => { const sl = slotOf(a); return `<div class="item"><div class="item-main"><span class="who">${esc(a.remplace)}</span><span class="item-sub tnum">${esc(fmtSlot(sl))} · ${fmtDur(sl.e - sl.s)} · astreinte équipe ${esc(a.eq || "")}</span></div><span class="pill p-oui">Astreinte</span></div>`; }).join("");
-  const rdList = rendus.map(r => { const sl = slotOf(r); return `<div class="item"><div class="item-main"><span class="who">${esc(r.nom)}</span><span class="item-sub tnum">${esc(fmtSlot(sl))} · ${fmtDur(sl.e - sl.s)}${r.note ? " · " + esc(r.note) : ""}</span></div><button type="button" class="chip x" data-act="rd-rm" data-id="${esc(r.id)}" aria-label="Supprimer"${ro}>×</button></div>`; }).join("");
+  const rdList = rendus.map(r => { const sl = slotOf(r), req = rendEq(r); return `<div class="item"><div class="item-main"><span class="who">${esc(r.nom)}</span><span class="item-sub tnum">${esc(fmtSlot(sl))} · ${fmtDur(sl.e - sl.s)}${req && req !== equipeOf(reg) ? ` · équipe ${esc(req)}, en dispo` : ""}${r.note ? " · " + esc(r.note) : ""}</span></div><button type="button" class="chip x" data-act="rd-rm" data-id="${esc(r.id)}" aria-label="Supprimer"${ro}>×</button></div>`; }).join("");
   const rdForm = S.ui.rdOpen ? `<div class="addrow" style="display:block"><div class="assign">
       <label for="rd-nom">Qui as-tu remplacé ?<input type="text" id="rd-nom" list="people" autocomplete="off" placeholder="Prénom"></label>
       <label for="rd-day">Jour<input type="date" id="rd-day" value="${esc(dayStr(dayNum(nowLocal())))}"></label>
       <div class="hr-row"><span class="hr-l">Horaires</span><select id="rd-de" aria-label="De">${hourSelOpts("19:00")}</select><span class="gm-l">→</span><select id="rd-a" aria-label="À">${hourSelOpts("07:00")}</select></div>
       <span class="item-sub">Si l'heure de fin est avant l'heure de début, ça finit le lendemain.</span>
-      <label for="rd-note">Note (facultatif)<input type="text" id="rd-note" autocomplete="off" placeholder="Garde équipe C…"></label>
+      <div class="grid2">
+        <label for="rd-eq">Équipe<select id="rd-eq"><option value="auto">Selon la date</option>${Object.keys(CENTRE.equipes).map(k => `<option value="${k}">Équipe ${k}${k === equipeOf(reg) ? " (la mienne)" : ""}</option>`).join("")}</select></label>
+        <label for="rd-mode">Comment<select id="rd-mode"><option value="dispo">En dispo (à dispo du CDG)</option><option value="astreinte">En astreinte</option></select></label>
+      </div>
+      <label for="rd-note">Note (facultatif)<input type="text" id="rd-note" autocomplete="off" placeholder="Remarque…"></label>
       <div class="actions"><button type="button" class="btn primary" data-act="rd-ok">Enregistrer</button><button type="button" class="btn ghost" data-act="rd-cancel">Annuler</button></div>
     </div></div>` : `<div class="addrow"><button type="button" class="btn small" data-act="rd-open"${ro}>J'ai remplacé un collègue</button></div>`;
   const rdSec = `<section class="sec"><h2>Quand tu remplaces un collègue</h2><div class="panel list">${viaAst}${rdList || (viaAst ? "" : `<div class="item"><span class="muted">Note ici les fois où c'est toi qui rends service.</span></div>`)}${rdForm}</div></section>`;
@@ -2629,7 +2785,7 @@ function render(){
     html += backupBanner(reg) + settingsView(week, reg) + aideView()
       + `<p class="tip">Cette appli marche sans Internet : tout reste sur ce téléphone. Pour que Claude mette à jour ton planning, envoie-lui une sauvegarde (Réglages › Sauvegarde). Version du ${esc(APP_VERSION)}.</p>`;
   }
-  app.innerHTML = html;
+  app.innerHTML = html + decalSheet();
   bindAfter();
 }
 function bindAfter(){
@@ -2893,9 +3049,15 @@ $("#app").addEventListener("click", e => {
       if(!nom){ toast("Indique qui tu as remplacé"); $("#rd-nom").focus(); return; }
       if(!day){ toast("Indique le jour"); return; }
       const debut = `${day}T${de}`, fin = hm(a) > hm(de) ? `${day}T${a}` : `${dayStr(dayNum(day) + 1)}T${a}`;
-      saveReg({ rendus: [...clone(reg.rendus || []), { id: uid("x"), nom, debut, fin, note: ($("#rd-note").value || "").trim() }] });
-      ensureContact(nom);
-      S.ui.rdOpen = false; render(); toast(`Noté : ${fmtDur(hCeil(fin) - hFloor(debut))} pour ${prenom(nom)}`);
+      const sl = { s: hFloor(debut), e: hCeil(fin) }, eqv = ($("#rd-eq") || {}).value || "auto";
+      const form = { nom, debut, fin, note: ($("#rd-note").value || "").trim(), eq: eqv === "auto" ? equipeA(sl.s) : eqv, mode: ($("#rd-mode") || {}).value || "dispo" };
+      if(form.eq && form.eq !== equipeOf(reg)){
+        const postes = travailSur(reg, sl.s, sl.e);
+        if(postes.length){ S.ui.dec = { src: "rd", postes, s: sl.s, e: sl.e, form }; render(); break; }
+      }
+      const eq = saveRendu(reg, form);
+      S.ui.rdOpen = false; S.ui.year = yearOf(sl); S.ui.entMode = "rempl"; render();
+      toast(`Noté : ${fmtDur(sl.e - sl.s)} pour ${prenom(nom)}${eq && eq !== equipeOf(reg) ? ` · équipe ${eq}` : ""}`);
       break;
     }
     case "rd-rm": saveReg({ rendus: (reg.rendus || []).filter(r => r.id !== b.dataset.id) }); render(); toast("Supprimé"); break;
@@ -3048,6 +3210,20 @@ $("#app").addEventListener("click", e => {
     case "cm-nouveau": if(S.ui.cm){ S.ui.cm.nouveau = true; render(); const i = $("#cm-nom"); if(i) i.focus(); } break;
     case "cm-liste": if(S.ui.cm){ S.ui.cm.nouveau = false; render(); } break;
     case "cm-act": cmAction(b.dataset.v, week, reg); break;
+    case "dec-annuler": S.ui.dec = null; if(S.ui.cm) S.ui.cm.nomPend = null; render(); break;
+    case "dec-oui": case "dec-non": {
+      const q = S.ui.dec; if(!q) return;
+      if(act === "dec-oui") saveReg(decalerTravail(currentReg(), q.postes, q.s, q.e));
+      S.ui.dec = null;
+      if(q.src === "cm" && S.ui.cm){ S.ui.cm.decOk = true; cmAction(q.v, week, currentReg()); }
+      else if(q.src === "rd"){
+        const eq = saveRendu(currentReg(), q.form), sl = { s: hFloor(q.form.debut), e: hCeil(q.form.fin) };
+        S.ui.rdOpen = false; S.ui.year = yearOf(sl); S.ui.entMode = "rempl"; render();
+        toast(`Noté : ${fmtDur(sl.e - sl.s)} pour ${prenom(q.form.nom)}${eq && eq !== equipeOf(currentReg()) ? ` · équipe ${eq}` : ""}`);
+      }
+      if(act === "dec-oui") setTimeout(() => toast("Ton planning de ce jour-là est mis à jour"), 1600);
+      break;
+    }
     case "eq-seg": {
       const d = b.dataset.d, h = Number(b.dataset.h), eq = b.dataset.eq;
       const o = (autresGardesDispo(reg, AUTRES_N) || []).find(x => x.d === d); if(!o) return;
