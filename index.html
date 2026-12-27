@@ -114,6 +114,14 @@ label > input,label > select{color:var(--ink);font-size:15px}
 .s-cover{background:var(--cover);color:var(--on-cover)}
 .a-ast{background:var(--cover);color:var(--on-cover)}
 .seg.s-moi,.legend b.s-moi{box-shadow:inset 0 -7px 0 var(--accent)}
+.seg.s-manque,.legend b.s-manque{background:repeating-linear-gradient(135deg,#C40F1C 0 7px,#8E0710 7px 13px);color:#fff;font-weight:800}
+.seg.s-sans,.legend b.s-sans{box-shadow:inset 0 -7px 0 var(--renf)}
+.comp-box{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.comp-list{display:flex;flex-wrap:wrap;gap:6px 14px}
+.mq-box{display:flex;flex-direction:column;gap:8px}
+.mq-box textarea{min-height:150px}
+.mq-line{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:13.5px;color:var(--muted)}
+.mq-line .lnk{font-size:13.5px;padding:0}
 .legend b.s-cover{background:var(--cover)}
 .bl-kpis{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .bl-kpis > div{display:flex;flex-direction:column;gap:2px}
@@ -418,7 +426,7 @@ input,select,textarea{font-size:16px!important}
 /*LOGIC-START*/
 const PAT_DEFAULT = "MMAANNRRRMMAAARRRRMMNNNRRRJMAANNRRR";
 const U = 30, CPH = 60 / U, CPD = 1440 / U; // cases de 30 min
-const APP_VERSION = "14 déc. 2026 (n°33)";
+const APP_VERSION = "27 déc. 2026 (n°35)";
 const GARDE_PRESETS = {
   we: { label: "Week-end + nuits de semaine", modele: [ { j: 0, de: "19:00", aj: 3, a: "07:00" }, { j: 3, de: "19:00", aj: 4, a: "07:00" }, { j: 4, de: "19:00", aj: 5, a: "07:00" }, { j: 5, de: "19:00", aj: 6, a: "07:00" }, { j: 6, de: "19:00", aj: 7, a: "07:00" } ] },
   h24: { label: "7 jours, 24h/24", modele: [ { j: 0, de: "07:00", aj: 7, a: "07:00" } ] },
@@ -593,12 +601,13 @@ function compute(week, reg){
       c.busy = a.type === "dispo" ? null : { kind: "perso", label: a.note || "Indispo", ajId: a.id };
     }
   }
+  for(const x of ((week.manques || {}).slots || [])) for(let h = hFloor(x.debut); h < hCeil(x.fin); h++){ const c = cells.get(h); if(c){ c.manque = true; if((x.comp || []).length) c.manqueComp = [...new Set([...(c.manqueComp || []), ...x.comp])]; } }
   for(const x of (week.enPlus || [])) for(let h = hFloor(x.debut); h < hCeil(x.fin); h++){ const c = cells.get(h); if(c) c.moi = true; }
   for(const r of (week.remplacements || [])){
     for(let h = hFloor(r.debut); h < hCeil(r.fin); h++){
       const c = cells.get(h); if(!c) continue;
       if(r.provisoire){ if(!c.prov) c.prov = r.nom; }
-      else { c.cover = r.nom; c.rid = r.id; }
+      else { c.cover = r.nom; c.rid = r.id; c.sans = r.sans || null; }
     }
   }
   const hs = [...cells.keys()].sort((a, b) => a - b);
@@ -764,7 +773,7 @@ function genMessage(tab, dest, week, m, reg){
     case "recap": {
       const rs = sortedRempl(week);
       let t = `${reg.chef ? `Salut ${prenom(reg.chef)},` : "Bonjour,"}\nVoici les remplacements pour ma garde ${wr} :\n`;
-      t += rs.length ? rs.map(r => `• ${msgSlot(slotOf(r))} : ${r.nom}`).join("\n") : "Aucun remplacement confirmé pour l'instant.";
+      t += rs.length ? rs.map(r => `• ${msgSlot(slotOf(r))} : ${r.nom}${(r.sans || []).length ? ` (pas ${r.sans.join(", ")})` : ""}`).join("\n") : "Aucun remplacement confirmé pour l'instant.";
       if(att.length) t += `\n\nEn attente de confirmation :\n${att.map(a => `• ${msgSlot(a)} : ${a.nom} (à confirmer)`).join("\n")}`;
       const enPlus = (week.enPlus || []).map(x => ({ s: hFloor(x.debut), e: hCeil(x.fin) })).sort((a, b) => a.s - b.s);
       if(enPlus.length){
@@ -1089,9 +1098,13 @@ function boardView(m, reg){
       if(!c){ st = "hors"; lbl = ""; }
       let rid = null;
       if(!c){}
-      else if(c.cover){ st = "cover"; lbl = c.cover + (c.moi ? " + moi" : ""); rid = c.rid; }
+      else if(c.cover){
+        rid = c.rid; st = "cover";
+        const besoin = (c.manqueComp || []).filter(k => (c.sans || []).includes(k));
+        lbl = c.manque && besoin.length ? "Manque " + besoin.join(" + ") : c.cover + ((c.sans || []).length ? " · sans " + c.sans.join(", ") : "") + (c.moi ? " + moi" : "");
+      }
       else if(c.busy && c.prov){ st = "prov"; lbl = prenom(c.prov) + " ?" + (c.moi ? " + moi" : ""); }
-      else if(c.busy){ st = "trou"; lbl = c.busy.label; }
+      else if(c.busy){ st = "trou"; lbl = c.manque ? "Manque " + ((c.manqueComp || []).join(" + ") || "CDG") : c.busy.label; }
       else { st = "dispo"; lbl = "Moi"; }
       const last = segs[segs.length - 1];
       if(last && last.st === st && last.lbl === lbl && last.rid === rid) last.n++; else segs.push({ st, lbl, n: 1, h, rid });
@@ -1103,7 +1116,7 @@ function boardView(m, reg){
       const title = `${fmtSlot({ s: sg.h, e: sg.h + sg.n })}${sg.lbl ? " · " + sg.lbl : ""}`;
       if(sg.st !== "hors"){
         const etat = { prov: "en attente de validation", trou: "à couvrir", cover: "remplacé", dispo: "toi, dispo" }[sg.st] || "";
-        return `<button type="button" class="seg s-${sg.st}${/ \+ moi$/.test(sg.lbl) ? " s-moi" : ""}" style="width:${w}%" data-act="cm-open" data-b="moi" data-h="${sg.h}" title="${esc(title)}${etat ? " — " + etat : ""}" aria-label="${esc((etat ? etat + " : " : "") + title)}. Modifier">${txt}</button>`;
+        return `<button type="button" class="seg s-${sg.st}${/ \+ moi$/.test(sg.lbl) ? " s-moi" : ""}${/^Manque /.test(sg.lbl) ? " s-manque" : / · sans /.test(sg.lbl) ? " s-sans" : ""}" style="width:${w}%" data-act="cm-open" data-b="moi" data-h="${sg.h}" title="${esc(title)}${etat ? " — " + etat : ""}" aria-label="${esc((etat ? etat + " : " : "") + title)}. Modifier">${txt}</button>`;
       }
       return `<span class="seg s-${sg.st}" style="width:${w}%" title="${esc(title)}">${txt}</span>`;
     }).join("");
@@ -1115,7 +1128,7 @@ function boardView(m, reg){
   const aideTap = `<p class="item-sub" style="margin:0">Touche un créneau pour le modifier.</p>`;
   return `<section class="sec"><h2>Tableau de garde</h2>
     <div class="panel board">${rows}
-      <div class="legend"><span><b style="background:var(--gap)"></b>À couvrir</span><span><b style="background:var(--cover)"></b>Remplacé</span><span><b class="s-cover s-moi"></b>Remplacé + moi aussi</span><span><b class="s-prov"></b>En attente de validation</span><span><b style="background:var(--dispo)"></b>Moi, dispo</span><span><b class="s-hors" style="border:1px solid var(--line)"></b>Hors garde (journée selon les dispos de chacun)</span><span><u class="rfer">Jour souligné</u> = férié</span>${legendCycle}</div>
+      <div class="legend"><span><b style="background:var(--gap)"></b>À couvrir</span><span><b style="background:var(--cover)"></b>Remplacé</span><span><b class="s-cover s-moi"></b>Remplacé + moi aussi</span>${[...m.cells.values()].some(c => c.cover && (c.sans || []).length) ? `<span><b class="s-cover s-sans"></b>Remplacé sans une de tes compétences</span>` : ""}${[...m.cells.values()].some(c => c.manque && ((c.busy && !c.cover && !c.prov) || (c.cover && (c.manqueComp || []).some(k => (c.sans || []).includes(k))))) ? `<span><b class="s-manque"></b>Manque CDG qui te concerne</span>` : ""}<span><b class="s-prov"></b>En attente de validation</span><span><b style="background:var(--dispo)"></b>Moi, dispo</span><span><b class="s-hors" style="border:1px solid var(--line)"></b>Hors garde (journée selon les dispos de chacun)</span><span><u class="rfer">Jour souligné</u> = férié</span>${legendCycle}</div>
       ${aideTap}
     </div></section>`;
 }
@@ -1429,6 +1442,10 @@ function settingsView(week, reg){
         <label for="c-nf">Après une nuit, si le lendemain est un samedi, un dimanche ou un férié, dispo dès<select id="c-nf" data-rf="cycle.finNuitFerie"><option value=""${c.finNuitFerie ? "" : " selected"}>Pas de règle</option>${c.finNuitFerie ? hourSelOpts(c.finNuitFerie) : hourSelOpts("").replace(' selected', '')}</select></label>
       </div>` : `<span class="muted" style="font-size:14px">Sans cycle, note tes indispos dans « Mes indispos hors travail ».</span>`}
     </div></details>
+    <details class="set acc" data-acc="Mes compétences"${accOpen("Mes compétences")}><summary>Mes compétences</summary><div class="acc-body">
+      <span class="muted" style="font-size:14px">Coche tes compétences : quand ton remplaçant n'en a pas une, tu pourras le préciser.</span>
+      <div class="comp-list">${COMPETENCES.map(([k, l]) => `<label class="chk" for="mc-${k}"><input type="checkbox" id="mc-${k}" data-mycomp="${k}"${(reg.competences || []).includes(k) ? " checked" : ""}> ${esc(l)}</label>`).join("")}</div>
+    </div></details>
     <details class="set acc" data-acc="Collègues"${accOpen("Collègues")}><summary>Collègues</summary><div class="acc-body">
       ${ct || `<span class="muted" style="font-size:14px">Aucun collègue enregistré.</span>`}
       <div class="grid2"><label for="ct-nom">Prénom / nom<input type="text" id="ct-nom" autocomplete="off"></label><label for="ct-tel">Téléphone (facultatif)<input type="text" id="ct-tel" inputmode="tel" autocomplete="off"></label></div>
@@ -1471,8 +1488,10 @@ function margesOf(cyc){
 // Anciennes versions : une marge s'ajoutait avant et après chaque poste. On l'intègre dans les heures
 // (ex. 13h → 21h avec 30 min devient 12h30 → 21h30) : le planning reste identique.
 function migrerFeriesReleve(){
-  if(S.readOnly || S._ferMig || !S.reg || !S.weeksLoaded) return;
-  S._ferMig = true;
+  if(S.readOnly || !S.reg || !S.weeksLoaded) return;
+  const sig = S.weeks.map(w => w.id).join(",") + "|" + ((((S.reg || {}).garde) || {}).ancre || "");
+  if(S._ferMig === sig) return;
+  S._ferMig = sig;
   const reg = currentReg(), now = parseLocal(nowLocal());
   for(const w of S.weeks){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(w.id) || parseLocal(w.fin) < now) continue;
@@ -1835,6 +1854,59 @@ function astSheet(reg, list){
       ${body}
     </div>`;
 }
+/* ---------- Compétences ---------- */
+const COMPETENCES = [["PL", "Conducteur PL"], ["CA", "CA (chef d'agrès)"], ["CE", "Chef d'équipe"], ["COD", "COD (conducteur)"]];
+const compLabel = k => (COMPETENCES.find(x => x[0] === k) || [k, k])[1];
+// Compétences citées dans un bout de message du CDG
+function compDans(t){
+  const out = new Set();
+  if(/\b(pl|poids lourds?|conducteurs? pl)\b/.test(t)) out.add("PL");
+  if(/\b(ca|chefs? d agres)\b/.test(t)) out.add("CA");
+  if(/\b(ce|chefs? d equipe)\b/.test(t)) out.add("CE");
+  if(/\bcod\b/.test(t) || (/\bconducteurs?\b/.test(t) && !out.has("PL"))) out.add("COD");
+  return [...out];
+}
+
+/* ---------- Manques signalés par le chef de garde ---------- */
+// Lit « Vendredi 1 : 7h->8h, manque 2 agents » … et renvoie les créneaux de la semaine
+function lireManques(txt, week){
+  const per = periodesOf(week); if(!per.length) return [];
+  const d0 = Math.floor(hFloor(per[0].debut) / CPD) - 1, d1 = Math.floor((hCeil(per[per.length - 1].fin) - 1) / CPD) + 1;
+  const J = { dimanche: 0, lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6 };
+  const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[–—→]/g, "->");
+  const out = []; let jour = null;
+  for(const ligne of norm(txt).split(/\n+/)){
+    const mj = ligne.match(/\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b\.?\s*(\d{1,2})?/);
+    if(mj){
+      const wd = J[mj[1]], num = mj[2] ? Number(mj[2]) : null;
+      const cands = []; for(let d = d0; d <= d1; d++){ const t = new Date(d * 86400000); if(t.getUTCDay() === wd && (num == null || t.getUTCDate() === num)) cands.push(d); }
+      jour = cands.length ? cands[0] : null;
+    }
+    if(jour == null) continue;
+    const ms = [...ligne.matchAll(/(\d{1,2})\s*h\s*(\d{2})?\s*(?:->|>|-|a|au|jusqu a)\s*(\d{1,2})\s*h\s*(\d{2})?/g)];
+    ms.forEach((m, i) => {
+      const s0 = Math.round((Number(m[1]) * 60 + Number(m[2] || 0)) / U), e0 = Math.round((Number(m[3]) * 60 + Number(m[4] || 0)) / U);
+      const s = jour * CPD + s0; let e = jour * CPD + e0; if(e <= s) e += CPD;
+      const suite = ligne.slice(m.index + m[0].length, i + 1 < ms.length ? ms[i + 1].index : ligne.length);
+      const comp = compDans(suite);
+      out.push({ debut: isoFromHour(s), fin: isoFromHour(e), ...(comp.length ? { comp } : {}) });
+    });
+  }
+  return out;
+}
+function manqueBox(week){
+  const mq = week.manques, ro = S.readOnly ? " disabled" : "";
+  if(S.ui.mqOpen) return `<section class="sec"><div class="panel mq-box">
+      <label for="mq-txt">Colle ici le message du chef de garde<textarea id="mq-txt" placeholder="Vendredi 1 :&#10;7h->8h, manque 2 agents&#10;…"></textarea></label>
+      <div class="actions"><button type="button" class="btn primary" data-act="mq-ok">Afficher sur mon tableau</button><button type="button" class="btn ghost" data-act="mq-cancel">Annuler</button></div>
+    </div></section>`;
+  const quand = mq && mq.le ? new Date(parseLocal(mq.le) * 60000) : null;
+  return `<section class="sec"><div class="mq-line">
+      <button type="button" class="btn small" data-act="mq-open"${ro}>Coller le message du CDG</button>
+      ${mq && (mq.slots || []).length ? `<span>Message du CDG collé le ${quand ? `${quand.getUTCDate()} ${MOIS[quand.getUTCMonth()]}` : "?"}</span><span>·</span><button type="button" class="lnk" data-act="mq-rm"${ro}>Effacer</button>` : ""}
+    </div></section>`;
+}
+
 /* ---------- Remplacements dans les autres équipes (Entraide ↔ Équipes) ---------- */
 // Équipe de garde à une heure donnée (sinon l'équipe dont c'est la semaine)
 function equipeA(h){
@@ -1994,12 +2066,12 @@ function cmOpen(board, d, h){
   if(c.cover){
     const r0 = (week.remplacements || []).find(x => x.id === c.rid); if(!r0) return null;
     const sl = slotOf(r0), p = moiPart(sl);
-    return { ...base, kind: "cover", id: r0.id, nom: r0.nom, moi: !!c.moi, bs: sl.s, be: sl.e, s: p.s, e: p.e };
+    return { ...base, kind: "cover", id: r0.id, nom: r0.nom, moi: !!c.moi, sans: (r0.sans || []).slice(), sansOn: !!(r0.sans || []).length, bs: sl.s, be: sl.e, s: p.s, e: p.e };
   }
   if(c.busy && c.prov){
     const r0 = (week.remplacements || []).find(x => x.provisoire && h >= slotOf(x).s && h < slotOf(x).e); if(!r0) return null;
     const sl = slotOf(r0), p = moiPart(sl);
-    return { ...base, kind: "prov", id: r0.id, nom: r0.nom, moi: !!c.moi, bs: sl.s, be: sl.e, s: p.s, e: p.e };
+    return { ...base, kind: "prov", id: r0.id, nom: r0.nom, moi: !!c.moi, sans: (r0.sans || []).slice(), sansOn: !!(r0.sans || []).length, bs: sl.s, be: sl.e, s: p.s, e: p.e };
   }
   if(c.busy){
     const run = runAt(m, h, x => !!x.busy && !x.cover && !x.prov);
@@ -2020,12 +2092,20 @@ function cmEtat(q){
   if(q.kind === "rend") return `Mis dispo · remplace ${q.nom}`;
   return CM_ETATS[q.kind] || "";
 }
+function compBox(q, reg){
+  const mes = (reg.competences || []).length ? reg.competences : COMPETENCES.map(x => x[0]);
+  const sans = q.sans || [];
+  return `<div class="comp-box">
+    <label class="chk" for="cm-sansok"><input type="checkbox" id="cm-sansok"${q.sansOn ? " checked" : ""}> Il n'a pas toutes mes compétences</label>
+    ${q.sansOn ? `<div class="comp-list">${mes.map(k => `<label class="chk" for="cm-sans-${k}"><input type="checkbox" id="cm-sans-${k}" data-sans="${k}"${sans.includes(k) ? " checked" : ""}> Pas ${esc(k === "CA" || k === "CE" || k === "COD" ? k : compLabel(k).replace(/^Conducteur /, ""))}</label>`).join("")}</div>` : ""}
+  </div>`;
+}
 function cmBtn(v, label, cls){ return `<button type="button" class="btn ${cls || ""}" data-act="cm-act" data-v="${v}">${label}</button>`; }
 function cmNoms(q, reg, idSel, idNom){
   const noms = tousLesNoms(reg);
-  return q.nouveau || !noms.length ? `<label for="${idNom}">Nom de la personne<input type="text" id="${idNom}" autocomplete="off" placeholder="Prénom Nom"></label>
+  return q.nouveau || !noms.length ? `<label for="${idNom}">Nom de la personne<input type="text" id="${idNom}" autocomplete="off" placeholder="Prénom Nom" value="${esc(q.nomTxt || "")}"></label>
       ${noms.length ? `<button type="button" class="lnk" data-act="cm-liste">Choisir dans la liste</button>` : ""}`
-    : `<label for="${idSel}" class="sr-lab">Personne<select id="${idSel}"><option value="">Choisir…</option>${noms.map(n => `<option>${esc(n)}</option>`).join("")}</select></label>
+    : `<label for="${idSel}" class="sr-lab">Personne<select id="${idSel}"><option value="">Choisir…</option>${noms.map(n => `<option${q.nomSel && same(q.nomSel, n) ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
       <button type="button" class="lnk" data-act="cm-nouveau">+ Ajouter une personne</button>`;
 }
 function cmSheet(reg){
@@ -2041,9 +2121,12 @@ function cmSheet(reg){
     body = `<p class="sh-q">Qui remplaces-tu ?</p>${cmNoms(q, reg, "cm-qui", "cm-nom")}
       <div class="sh-btns"><button type="button" class="btn primary" data-act="cm-act" data-v="ast-valider">Valider</button><button type="button" class="btn ghost" data-act="cm-retour">Retour</button></div>`;
   } else if(q.step === "qui-rempl" || q.step === "qui-change"){
-    body = `<p class="sh-q">${q.step === "qui-change" ? "Qui le fait à la place ?" : "Qui te remplace ?"}</p>${cmNoms(q, reg, "cm-qui", "cm-nom")}
+    body = `<p class="sh-q">${q.step === "qui-change" ? "Qui le fait à la place ?" : "Qui te remplace ?"}</p>${cmNoms(q, reg, "cm-qui", "cm-nom")}${compBox(q, reg)}
       <div class="sh-btns">${q.step === "qui-change" ? `<button type="button" class="btn primary" data-act="cm-act" data-v="change-ok">Valider</button>` : `<button type="button" class="btn primary" data-act="cm-act" data-v="rempl-ok">Confirmé</button><button type="button" class="btn" data-act="cm-act" data-v="rempl-peut">Peut-être</button>`}</div>
       <button type="button" class="btn ghost" data-act="cm-retour">Retour</button>`;
+  } else if(q.step === "comp"){
+    body = `<p class="sh-q">Compétences de ${esc(prenom(q.nom))}</p>${compBox(q, reg)}
+      <div class="sh-btns"><button type="button" class="btn primary" data-act="cm-act" data-v="comp-ok">Valider</button><button type="button" class="btn ghost" data-act="cm-retour">Retour</button></div>`;
   } else if(q.step === "indispo"){
     body = `<label for="cm-note">Pourquoi (facultatif)<input type="text" id="cm-note" autocomplete="off" placeholder="Soirée, rendez-vous…"></label>
       <div class="sh-btns"><button type="button" class="btn primary" data-act="cm-act" data-v="indispo-ok">Valider</button><button type="button" class="btn ghost" data-act="cm-retour">Retour</button></div>`;
@@ -2073,7 +2156,7 @@ function cmSheet(reg){
       if(q.kind === "trou") b.push(cmBtn("rempl", "Noter un remplaçant", "primary"), cmBtn("demander", "Demander un remplaçant"));
       if(q.kind === "dispo") b.push(cmBtn("indispo", "Je ne suis pas dispo", "primary"), cmBtn("rempl", "Noter un remplaçant quand même"));
       if(q.kind === "prov") b.push(cmBtn("prov-ok", `Confirmer : ${esc(prenom(q.nom))} le fait`, "primary"), cmBtn("prov-rm", "Il ne peut plus"), cmBtn("change", "Changer de personne", "ghost"));
-      if(q.kind === "cover") b.push(cmBtn("cover-rm", q.adj ? "Retirer ces heures (désistement)" : "Retirer ce remplacement (désistement)"), cmBtn("change", "Changer de personne", "ghost"));
+      if(q.kind === "cover") b.push(cmBtn("cover-rm", q.adj ? "Retirer ces heures (désistement)" : "Retirer ce remplacement (désistement)"), cmBtn("change", "Changer de personne", "ghost"), cmBtn("comp", (q.sans || []).length ? `Compétences : sans ${esc(q.sans.join(", "))}` : "Préciser ses compétences", "ghost"));
       if(q.kind === "cover" || q.kind === "prov"){
         if(q.moi) b.push(cmBtn("moi-aussi", "Enregistrer ces heures (moi aussi d'astreinte)"), cmBtn("moi-rm", q.adj ? "Retirer « moi aussi » sur ces heures" : "Retirer « moi aussi »", "ghost danger"));
         else b.push(cmBtn("moi-aussi", `Moi aussi d'astreinte (en plus de ${esc(prenom(q.nom))})`));
@@ -2206,7 +2289,8 @@ function cmAction(v, week, reg){
     const nom = cmNomChoisi(); if(!nom) return;
     if(!(q.e > q.s)){ toast("L'heure de fin doit être après le début"); return; }
     const prov = v === "rempl-peut";
-    const rempl = [...clone(week.remplacements || []), { id: uid("r"), nom, debut: isoFromHour(q.s), fin: isoFromHour(q.e), ...(prov ? { provisoire: true } : {}) }];
+    const sans = q.sansOn ? (q.sans || []) : [];
+    const rempl = [...clone(week.remplacements || []), { id: uid("r"), nom, debut: isoFromHour(q.s), fin: isoFromHour(q.e), ...(prov ? { provisoire: true } : {}), ...(sans.length ? { sans } : {}) }];
     const demandes = upsertDemande(week, nom, d => ({ ...(d || { id: uid("d"), nom }), statut: prov ? "peut" : "oui", maj: nowLocal() }));
     saveWeek(week.id, { remplacements: rempl, demandes });
     if(!prov){ S.ui.tab = "merci"; S.ui.dest = nom; }
@@ -2242,10 +2326,18 @@ function cmAction(v, week, reg){
     return fermer(v === "moi-aussi" ? `Noté : toi aussi d'astreinte ${fmtSlot({ s: q.s, e: q.e })}, avec ${prenom(q.nom)}` : "« Moi aussi » retiré");
   }
   if(v === "change"){ q.step = "qui-change"; q.nouveau = false; return render(); }
+  if(v === "comp"){ q.step = "comp"; q.sansOn = q.sansOn || !(q.sans || []).length; return render(); }
+  if(v === "comp-ok"){
+    const sans = q.sansOn ? (q.sans || []) : [];
+    const rempl = clone(week.remplacements || []).map(x => { if(x.id !== q.id) return x; const y = { ...x }; if(sans.length) y.sans = sans; else delete y.sans; return y; });
+    saveWeek(week.id, { remplacements: rempl });
+    return fermer(sans.length ? `${prenom(q.nom)} : sans ${sans.join(", ")}` : `${prenom(q.nom)} a toutes tes compétences`);
+  }
   if(v === "change-ok"){
     const nom = cmNomChoisi(); if(!nom) return;
     const r0 = (week.remplacements || []).find(x => x.id === q.id); if(!r0) return fermer();
-    const rempl = clone(week.remplacements || []).map(x => x.id === q.id ? { ...x, nom } : x);
+    const sansC = q.sansOn ? (q.sans || []) : [];
+    const rempl = clone(week.remplacements || []).map(x => { if(x.id !== q.id) return x; const y = { ...x, nom }; if(sansC.length) y.sans = sansC; else delete y.sans; return y; });
     const demandes = upsertDemande(week, nom, d => ({ ...(d || { id: uid("d"), nom }), statut: r0.provisoire ? "peut" : "oui", maj: nowLocal() }));
     saveWeek(week.id, { remplacements: rempl, demandes });
     return fermer(`${prenom(nom)} à la place de ${prenom(r0.nom)}`);
@@ -2775,7 +2867,7 @@ function render(){
   setBodyView("has-tabs view-" + view);
   { const h1 = $("h1"), vv = VIEWS.find(x => x.id === view); if(h1 && vv) h1.textContent = vv.titre; }
   renderTabbar(true, week, m, reg);
-  if(view === "garde") html += installCard() + backupBanner(reg) + nowCard(week, reg) + summaryView(m, week) + boardView(m, reg) + gapsView(m, week) + consoleView(week, m) + ajView(week, m) + (S.ui.cm && S.ui.cm.b === "moi" ? cmSheet(reg) : "");
+  if(view === "garde") html += installCard() + backupBanner(reg) + nowCard(week, reg) + summaryView(m, week) + boardView(m, reg) + manqueBox(week) + gapsView(m, week) + consoleView(week, m) + ajView(week, m) + (S.ui.cm && S.ui.cm.b === "moi" ? cmSheet(reg) : "");
   else if(view === "demandes") html += rpView(week, m, reg) + messagesView(m, week, reg) + suiviView(week);
   else if(view === "equipes") html += equipesView(reg);
   else if(view === "planning") html += travailView(reg);
@@ -3210,6 +3302,20 @@ $("#app").addEventListener("click", e => {
     case "cm-nouveau": if(S.ui.cm){ S.ui.cm.nouveau = true; render(); const i = $("#cm-nom"); if(i) i.focus(); } break;
     case "cm-liste": if(S.ui.cm){ S.ui.cm.nouveau = false; render(); } break;
     case "cm-act": cmAction(b.dataset.v, week, reg); break;
+    case "mq-open": S.ui.mqOpen = true; render(); { const t = $("#mq-txt"); if(t) t.focus(); } break;
+    case "mq-cancel": S.ui.mqOpen = false; render(); break;
+    case "mq-rm": saveWeek(week.id, { manques: null }); render(); toast("Message du CDG effacé"); break;
+    case "mq-ok": {
+      const txt = (($("#mq-txt") || {}).value || "").trim(); if(!txt){ toast("Colle d'abord le message du CDG"); return; }
+      const slots = lireManques(txt, week);
+      if(!slots.length){ toast("Je n'ai trouvé aucun créneau dans ce message"); return; }
+      saveWeek(week.id, { manques: { le: nowLocal(), slots } });
+      S.ui.mqOpen = false; render();
+      const mm = compute({ ...week, manques: { slots } }, reg);
+      const moi = mm ? [...mm.cells.values()].filter(c => c.manque && ((c.busy && !c.cover && !c.prov) || (c.cover && (c.manqueComp || []).some(k => (c.sans || []).includes(k))))).length / CPH : 0;
+      toast(moi ? `${fmtNum(moi)} h de tes créneaux à couvrir sont en manque` : "Aucun manque ne te concerne");
+      break;
+    }
     case "dec-annuler": S.ui.dec = null; if(S.ui.cm) S.ui.cm.nomPend = null; render(); break;
     case "dec-oui": case "dec-non": {
       const q = S.ui.dec; if(!q) return;
@@ -3525,6 +3631,13 @@ $("#app").addEventListener("change", e => {
   }
   if(t.id === "ag-sel"){ S.ui.autreSel = t.value; S.ui.astEdit = null; S.ui.astAsk = null; S.ui.seg = null; S.ui.cm = null; render(); return; }
   if(t.id === "seg-adj" && S.ui.seg){ S.ui.seg.adj = t.checked; render(); return; }
+  if(t.dataset.mycomp !== undefined){
+    const cur = new Set(currentReg().competences || []); if(t.checked) cur.add(t.dataset.mycomp); else cur.delete(t.dataset.mycomp);
+    saveReg({ competences: COMPETENCES.map(x => x[0]).filter(k => cur.has(k)) }); return;
+  }
+  if(t.id === "cm-qui" && S.ui.cm){ S.ui.cm.nomSel = t.value; return; }
+  if(t.id === "cm-sansok" && S.ui.cm){ S.ui.cm.sansOn = t.checked; render(); return; }
+  if(t.dataset.sans !== undefined && S.ui.cm){ const cur = new Set(S.ui.cm.sans || []); if(t.checked) cur.add(t.dataset.sans); else cur.delete(t.dataset.sans); S.ui.cm.sans = [...cur]; return; }
   if(t.id === "cm-adj" && S.ui.cm){ S.ui.cm.adj = t.checked; if(!t.checked){ const n = cmOpen(S.ui.cm.b, S.ui.cm.d, S.ui.cm.h); if(n) S.ui.cm = n; } render(); return; }
   if((t.id === "cm-s" || t.id === "cm-e") && S.ui.cm){
     const q = S.ui.cm, v = Number(t.value);
@@ -3605,6 +3718,7 @@ $("#app").addEventListener("change", e => {
 $("#app").addEventListener("input", e => {
   const t = e.target;
   if(t.id === "su-nom"){ if(S.ui.su) S.ui.su.nom = t.value; return; }
+  if(t.id === "cm-nom" && S.ui.cm){ S.ui.cm.nomTxt = t.value; return; }
   if(t.id === "ex-note"){ S.ui.exNote = t.value; return; }
   if(t.id === "in-note"){ S.ui.inNote = t.value; return; }
   if(t.id === "rp-txt") S.ui.rpTxt = t.value;
