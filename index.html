@@ -426,7 +426,7 @@ input,select,textarea{font-size:16px!important}
 /*LOGIC-START*/
 const PAT_DEFAULT = "MMAANNRRRMMAAARRRRMMNNNRRRJMAANNRRR";
 const U = 30, CPH = 60 / U, CPD = 1440 / U; // cases de 30 min
-const APP_VERSION = "27 déc. 2026 (n°35)";
+const APP_VERSION = "27 déc. 2026 (n°36)";
 const GARDE_PRESETS = {
   we: { label: "Week-end + nuits de semaine", modele: [ { j: 0, de: "19:00", aj: 3, a: "07:00" }, { j: 3, de: "19:00", aj: 4, a: "07:00" }, { j: 4, de: "19:00", aj: 5, a: "07:00" }, { j: 5, de: "19:00", aj: 6, a: "07:00" }, { j: 6, de: "19:00", aj: 7, a: "07:00" } ] },
   h24: { label: "7 jours, 24h/24", modele: [ { j: 0, de: "07:00", aj: 7, a: "07:00" } ] },
@@ -1100,7 +1100,7 @@ function boardView(m, reg){
       if(!c){}
       else if(c.cover){
         rid = c.rid; st = "cover";
-        const besoin = (c.manqueComp || []).filter(k => (c.sans || []).includes(k));
+        const besoin = (c.manqueComp || []).filter(k => manqueSans(c.sans, k));
         lbl = c.manque && besoin.length ? "Manque " + besoin.join(" + ") : c.cover + ((c.sans || []).length ? " · sans " + c.sans.join(", ") : "") + (c.moi ? " + moi" : "");
       }
       else if(c.busy && c.prov){ st = "prov"; lbl = prenom(c.prov) + " ?" + (c.moi ? " + moi" : ""); }
@@ -1128,7 +1128,7 @@ function boardView(m, reg){
   const aideTap = `<p class="item-sub" style="margin:0">Touche un créneau pour le modifier.</p>`;
   return `<section class="sec"><h2>Tableau de garde</h2>
     <div class="panel board">${rows}
-      <div class="legend"><span><b style="background:var(--gap)"></b>À couvrir</span><span><b style="background:var(--cover)"></b>Remplacé</span><span><b class="s-cover s-moi"></b>Remplacé + moi aussi</span>${[...m.cells.values()].some(c => c.cover && (c.sans || []).length) ? `<span><b class="s-cover s-sans"></b>Remplacé sans une de tes compétences</span>` : ""}${[...m.cells.values()].some(c => c.manque && ((c.busy && !c.cover && !c.prov) || (c.cover && (c.manqueComp || []).some(k => (c.sans || []).includes(k))))) ? `<span><b class="s-manque"></b>Manque CDG qui te concerne</span>` : ""}<span><b class="s-prov"></b>En attente de validation</span><span><b style="background:var(--dispo)"></b>Moi, dispo</span><span><b class="s-hors" style="border:1px solid var(--line)"></b>Hors garde (journée selon les dispos de chacun)</span><span><u class="rfer">Jour souligné</u> = férié</span>${legendCycle}</div>
+      <div class="legend"><span><b style="background:var(--gap)"></b>À couvrir</span><span><b style="background:var(--cover)"></b>Remplacé</span><span><b class="s-cover s-moi"></b>Remplacé + moi aussi</span>${[...m.cells.values()].some(c => c.cover && (c.sans || []).length) ? `<span><b class="s-cover s-sans"></b>Remplacé sans une de tes compétences</span>` : ""}${[...m.cells.values()].some(c => c.manque && ((c.busy && !c.cover && !c.prov) || (c.cover && (c.manqueComp || []).some(k => manqueSans(c.sans, k))))) ? `<span><b class="s-manque"></b>Manque CDG qui te concerne</span>` : ""}<span><b class="s-prov"></b>En attente de validation</span><span><b style="background:var(--dispo)"></b>Moi, dispo</span><span><b class="s-hors" style="border:1px solid var(--line)"></b>Hors garde (journée selon les dispos de chacun)</span><span><u class="rfer">Jour souligné</u> = férié</span>${legendCycle}</div>
       ${aideTap}
     </div></section>`;
 }
@@ -1855,16 +1855,41 @@ function astSheet(reg, list){
     </div>`;
 }
 /* ---------- Compétences ---------- */
-const COMPETENCES = [["PL", "Conducteur PL"], ["CA", "CA (chef d'agrès)"], ["CE", "Chef d'équipe"], ["COD", "COD (conducteur)"]];
+const COMPETENCES = [["COD1", "COD1"], ["COD2", "COD2"], ["COD6", "COD6"], ["CA1Eq", "CA1Eq"], ["CATE", "CATE"], ["CE", "CE"]];
 const compLabel = k => (COMPETENCES.find(x => x[0] === k) || [k, k])[1];
-// Compétences citées dans un bout de message du CDG
+// Compétences citées dans un bout de message du CDG (texte sans accents, en minuscules)
 function compDans(t){
   const out = new Set();
-  if(/\b(pl|poids lourds?|conducteurs? pl)\b/.test(t)) out.add("PL");
-  if(/\b(ca|chefs? d agres)\b/.test(t)) out.add("CA");
+  if(/\bcod\s*1\b/.test(t)) out.add("COD1");
+  if(/\bcod\s*2\b/.test(t)) out.add("COD2");
+  if(/\bcod\s*6\b/.test(t)) out.add("COD6");
+  // « PL », « poids lourd », « conducteur » : au minimum un COD1
+  if(!out.size && /\b(pl|poids lourds?|conducteurs?)\b/.test(t)) out.add("COD1");
+  if(/\bca\s*1\s*e(q|quipe)?\b/.test(t)) out.add("CA1Eq");
+  if(/\bcate\b/.test(t)) out.add("CATE");
+  // « CA » ou « chef d'agrès » tout seul : le plus souvent un CA1Eq
+  if(!out.has("CA1Eq") && !out.has("CATE") && /\b(ca|chefs? d agres)\b/.test(t)) out.add("CA1Eq");
   if(/\b(ce|chefs? d equipe)\b/.test(t)) out.add("CE");
-  if(/\bcod\b/.test(t) || (/\bconducteurs?\b/.test(t) && !out.has("PL"))) out.add("COD");
   return [...out];
+}
+// Le remplaçant ne remplit pas cette compétence (sans COD1 = forcément sans COD2)
+function manqueSans(sans, k){ sans = sans || []; return sans.includes(k) || (k === "COD2" && sans.includes("COD1")); }
+// Anciennes compétences (n°35) → codes du centre
+const COMP_ANCIEN = { PL: "COD1", CA: "CA1Eq", COD: "COD1" };
+function convComp(list){ if(!Array.isArray(list)) return list; const o = [...new Set(list.map(k => COMP_ANCIEN[k] || k))]; return o; }
+function migrerComp(){
+  if(S.readOnly || !S.reg || !S.weeksLoaded || S._compMig) return;
+  S._compMig = true;
+  const vieux = l => Array.isArray(l) && l.some(k => COMP_ANCIEN[k]);
+  const reg = currentReg();
+  if(vieux(reg.competences)) saveReg({ competences: COMPETENCES.map(x => x[0]).filter(k => convComp(reg.competences).includes(k)) });
+  for(const w of S.weeks){
+    const r1 = w.remplacements || [], sl = ((w.manques || {}).slots) || [];
+    if(!r1.some(r => vieux(r.sans)) && !sl.some(x => vieux(x.comp))) continue;
+    const patch = { remplacements: r1.map(r => vieux(r.sans) ? { ...r, sans: convComp(r.sans) } : r) };
+    if(sl.some(x => vieux(x.comp))) patch.manques = { ...w.manques, slots: sl.map(x => vieux(x.comp) ? { ...x, comp: convComp(x.comp) } : x) };
+    saveWeek(w.id, patch);
+  }
 }
 
 /* ---------- Manques signalés par le chef de garde ---------- */
@@ -1873,7 +1898,7 @@ function lireManques(txt, week){
   const per = periodesOf(week); if(!per.length) return [];
   const d0 = Math.floor(hFloor(per[0].debut) / CPD) - 1, d1 = Math.floor((hCeil(per[per.length - 1].fin) - 1) / CPD) + 1;
   const J = { dimanche: 0, lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6 };
-  const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[–—→]/g, "->");
+  const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[–—→]/g, "->").replace(/[’'`]/g, " ");
   const out = []; let jour = null;
   for(const ligne of norm(txt).split(/\n+/)){
     const mj = ligne.match(/\b(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\b\.?\s*(\d{1,2})?/);
@@ -2097,7 +2122,7 @@ function compBox(q, reg){
   const sans = q.sans || [];
   return `<div class="comp-box">
     <label class="chk" for="cm-sansok"><input type="checkbox" id="cm-sansok"${q.sansOn ? " checked" : ""}> Il n'a pas toutes mes compétences</label>
-    ${q.sansOn ? `<div class="comp-list">${mes.map(k => `<label class="chk" for="cm-sans-${k}"><input type="checkbox" id="cm-sans-${k}" data-sans="${k}"${sans.includes(k) ? " checked" : ""}> Pas ${esc(k === "CA" || k === "CE" || k === "COD" ? k : compLabel(k).replace(/^Conducteur /, ""))}</label>`).join("")}</div>` : ""}
+    ${q.sansOn ? `<div class="comp-list">${mes.map(k => `<label class="chk" for="cm-sans-${k}"><input type="checkbox" id="cm-sans-${k}" data-sans="${k}"${sans.includes(k) ? " checked" : ""}> Pas ${esc(compLabel(k))}</label>`).join("")}</div>` : ""}
   </div>`;
 }
 function cmBtn(v, label, cls){ return `<button type="button" class="btn ${cls || ""}" data-act="cm-act" data-v="${v}">${label}</button>`; }
@@ -2840,6 +2865,7 @@ function render(){
   if(!S.weeksLoaded){ app.innerHTML = `<div class="loading">Chargement du planning…</div>${S.notice ? `<div class="notice">${esc(S.notice)}</div>` : ""}`; return; }
   migrerMarges();
   migrerFeriesReleve();
+  migrerComp();
   const reg = currentReg(), week = activeWeek();
   let html = (S.notice ? `<div class="notice">${esc(S.notice)}</div>` : "");
   if(S.ui.newWeek) html += newWeekView();
@@ -3312,7 +3338,7 @@ $("#app").addEventListener("click", e => {
       saveWeek(week.id, { manques: { le: nowLocal(), slots } });
       S.ui.mqOpen = false; render();
       const mm = compute({ ...week, manques: { slots } }, reg);
-      const moi = mm ? [...mm.cells.values()].filter(c => c.manque && ((c.busy && !c.cover && !c.prov) || (c.cover && (c.manqueComp || []).some(k => (c.sans || []).includes(k))))).length / CPH : 0;
+      const moi = mm ? [...mm.cells.values()].filter(c => c.manque && ((c.busy && !c.cover && !c.prov) || (c.cover && (c.manqueComp || []).some(k => manqueSans(c.sans, k))))).length / CPH : 0;
       toast(moi ? `${fmtNum(moi)} h de tes créneaux à couvrir sont en manque` : "Aucun manque ne te concerne");
       break;
     }
